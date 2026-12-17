@@ -50,9 +50,9 @@ class AgentCLI:
         self.tui = TUI(self.label)
         self.fns = (read_file, write_file, edit_file, bash)
         try:
-            from .web import fetch_url, web_search
+            from .web import WEB_FNS
 
-            self.fns += (fetch_url, web_search)
+            self.fns += WEB_FNS
         except ImportError:
             logger.warning("web tools unavailable; install via [web] extra")
         self.p = PROVIDERS[os.environ.get("NKD_PROVIDER", "anthropic")]

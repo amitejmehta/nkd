@@ -315,9 +315,9 @@ class TestMain:
 
 class TestFns:
     def test_includes_web_tools_when_available(self):
-        from nkd.web import fetch_url, web_search
+        from nkd.web import WEB_FNS
 
-        assert AgentCLI().fns[-2:] == (fetch_url, web_search)
+        assert AgentCLI().fns == FNS + WEB_FNS
 
     def test_falls_back_without_web_extra(self, monkeypatch, caplog):
         import builtins
