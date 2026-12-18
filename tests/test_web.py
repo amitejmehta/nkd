@@ -1,9 +1,12 @@
+import asyncio
 from contextlib import asynccontextmanager
+from contextvars import Context
+from dataclasses import FrozenInstanceError
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from nkd import web
+from nkd import ctx, web
 from nkd.utils import param_schemas
 from nkd.web import (
     WEB_FNS,
@@ -13,14 +16,22 @@ from nkd.web import (
     browser_screenshot,
     browser_snapshot,
     browser_type,
-    fetch_url,
+    web_fetch,
     web_search,
 )
 
 
 @pytest.fixture
+def browser_config(tmp_path):
+    config = ctx.BrowserConfig(tmp_path / "chrome", "/custom/chrome", 9444)
+    token = ctx.browser.set(config)
+    yield config
+    ctx.browser.reset(token)
+
+
+@pytest.fixture
 def mock_cwd(tmp_path):
-    with patch("nkd.tools.cwd_ctx") as mock:
+    with patch("nkd.ctx.cwd") as mock:
         mock.get.return_value = tmp_path
         yield tmp_path
 
@@ -43,8 +54,8 @@ def page():
 
 
 @pytest.mark.asyncio
-async def test_fetch_url_saves_body_text_to_nested_path(mock_cwd, page):
-    result = await fetch_url("https://example.com", "sub/output.txt")
+async def test_web_fetch_saves_body_text_to_nested_path(mock_cwd, page):
+    result = await web_fetch("https://example.com", "sub/output.txt")
 
     path = mock_cwd / "sub" / "output.txt"
     assert path.read_text() == "Hello World"
@@ -54,21 +65,21 @@ async def test_fetch_url_saves_body_text_to_nested_path(mock_cwd, page):
 
 
 @pytest.mark.asyncio
-async def test_fetch_url_empty_page_writes_nothing(mock_cwd, page):
+async def test_web_fetch_empty_page_writes_nothing(mock_cwd, page):
     page.inner_text.return_value = "  \n"
 
-    result = await fetch_url("https://example.com", "output.txt")
+    result = await web_fetch("https://example.com", "output.txt")
 
     assert "No content extracted" in result
     assert not (mock_cwd / "output.txt").exists()
 
 
 @pytest.mark.asyncio
-async def test_fetch_url_navigation_error_propagates(mock_cwd, page):
+async def test_web_fetch_navigation_error_propagates(mock_cwd, page):
     page.goto.side_effect = RuntimeError("boom")
 
     with pytest.raises(RuntimeError):
-        await fetch_url("https://example.com/404", "output.txt")
+        await web_fetch("https://example.com/404", "output.txt")
 
     assert not (mock_cwd / "output.txt").exists()
 
@@ -189,7 +200,7 @@ async def test_screenshot_returns_png_bytes(live_page):
 
 
 @pytest.mark.asyncio
-async def test_connect_launches_chrome_when_unreachable():
+async def test_connect_launches_chrome_when_unreachable(browser_config):
     from playwright.async_api import Error
 
     pw = MagicMock()
@@ -204,10 +215,55 @@ async def test_connect_launches_chrome_when_unreachable():
 
 
 @pytest.mark.asyncio
-async def test_connect_skips_launch_when_reachable():
+async def test_connect_skips_launch_when_reachable(browser_config):
     pw = MagicMock()
     pw.chromium.connect_over_cdp = AsyncMock(return_value="browser")
     with patch("nkd.web.launch_chrome") as launch:
         assert await web.connect(pw) == "browser"
 
     launch.assert_not_called()
+
+    pw.chromium.connect_over_cdp.assert_awaited_once_with("http://localhost:9444")
+
+
+def test_launch_uses_context_settings(browser_config):
+    with patch("nkd.web.subprocess.Popen") as launch:
+        web.launch_chrome()
+    assert launch.call_args.args[0] == [
+        browser_config.executable,
+        "--remote-debugging-port=9444",
+        f"--user-data-dir={browser_config.profile}",
+        "--no-first-run",
+    ]
+
+
+def test_browser_config_is_frozen(browser_config):
+    with pytest.raises(FrozenInstanceError):
+        browser_config.port = 9555
+
+
+def test_browser_context_has_no_default():
+    with pytest.raises(LookupError):
+        Context().run(ctx.browser.get)
+
+
+async def test_browser_context_isolated_between_tasks(tmp_path):
+    configs = [
+        ctx.BrowserConfig(tmp_path / "one", "/chrome/one", 9444),
+        ctx.BrowserConfig(tmp_path / "two", "/chrome/two", 9555),
+    ]
+
+    async def connect_with(config):
+        token = ctx.browser.set(config)
+        try:
+            await asyncio.sleep(0)
+            pw = MagicMock()
+            pw.chromium.connect_over_cdp = AsyncMock()
+            await web.connect(pw)
+            pw.chromium.connect_over_cdp.assert_awaited_once_with(
+                f"http://localhost:{config.port}"
+            )
+        finally:
+            ctx.browser.reset(token)
+
+    await asyncio.gather(*(connect_with(config) for config in configs))

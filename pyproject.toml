@@ -27,7 +27,7 @@ nkd = "nkd.cli:main"
 
 [project.optional-dependencies]
 web = [
-    "playwright>=1.58.0,<2.0.0", # web_search and fetch_url tools
+    "playwright>=1.58.0,<2.0.0",
 ]
 dev = [
     "freezegun==1.5.1",

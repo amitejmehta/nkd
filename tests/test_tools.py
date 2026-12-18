@@ -11,9 +11,9 @@ from unittest.mock import call, mock_open, patch
 
 import pytest
 
+from nkd import ctx
 from nkd.tools import (
     bash,
-    cwd_ctx,
     edit_file,
     read_file,
     resolve,
@@ -562,113 +562,101 @@ class TestResolve:
     """Unit tests for the free resolve() function."""
 
     def test_relative_no_sandbox(self, tmp_path):
-        """No cwd_ctx set: relative path resolves against process cwd."""
-        token = cwd_ctx.set(None)
+        token = ctx.cwd.set(None)
         try:
             result = resolve("foo/bar.txt")
             assert result == Path.cwd() / "foo/bar.txt"
         finally:
-            cwd_ctx.reset(token)
+            ctx.cwd.reset(token)
 
     def test_absolute_no_sandbox(self):
-        """No cwd_ctx set: absolute path passes through."""
-        token = cwd_ctx.set(None)
+        token = ctx.cwd.set(None)
         try:
             assert resolve("/etc/hosts") == Path("/etc/hosts")
         finally:
-            cwd_ctx.reset(token)
+            ctx.cwd.reset(token)
 
     def test_relative_sandbox(self, tmp_path):
-        """cwd_ctx set: relative path resolves against sandbox dir."""
-        token = cwd_ctx.set(tmp_path)
+        token = ctx.cwd.set(tmp_path)
         try:
             assert resolve("foo/bar.txt") == tmp_path / "foo/bar.txt"
         finally:
-            cwd_ctx.reset(token)
+            ctx.cwd.reset(token)
 
     def test_absolute_sandbox_raises(self, tmp_path):
-        """cwd_ctx set: absolute path raises ValueError."""
-        token = cwd_ctx.set(tmp_path)
+        token = ctx.cwd.set(tmp_path)
         try:
             with pytest.raises(ValueError, match="outside the sandbox"):
                 resolve("/etc/hosts")
         finally:
-            cwd_ctx.reset(token)
+            ctx.cwd.reset(token)
 
     def test_symlink_escape_sandbox_raises(self, tmp_path):
-        """cwd_ctx set: symlink escaping sandbox raises ValueError."""
         outside = tmp_path.parent / "outside.txt"
         outside.write_text("secret")
         link = tmp_path / "escape.txt"
         link.symlink_to(outside)
-        token = cwd_ctx.set(tmp_path)
+        token = ctx.cwd.set(tmp_path)
         try:
             with pytest.raises(ValueError, match="escapes the sandbox"):
                 resolve("escape.txt")
         finally:
-            cwd_ctx.reset(token)
+            ctx.cwd.reset(token)
 
     def test_symlink_inside_sandbox_allowed(self, tmp_path):
-        """cwd_ctx set: symlink within sandbox is allowed."""
         target = tmp_path / "real.txt"
         target.write_text("safe")
         link = tmp_path / "link.txt"
         link.symlink_to(target)
-        token = cwd_ctx.set(tmp_path)
+        token = ctx.cwd.set(tmp_path)
         try:
             assert resolve("link.txt") == target.resolve()
         finally:
-            cwd_ctx.reset(token)
+            ctx.cwd.reset(token)
 
 
 class TestCwdContext:
-    """Test cwd_ctx with relative paths in tools."""
-
     @pytest.mark.asyncio
     async def test_read_file_relative_path(self, tmp_path):
-        """read_file resolves relative paths against cwd_ctx."""
         subdir = tmp_path / "subdir"
         subdir.mkdir()
         test_file = subdir / "test.txt"
         test_file.write_text("content")
 
-        token = cwd_ctx.set(subdir)
+        token = ctx.cwd.set(subdir)
         try:
             result = await read_file(path="test.txt")
             assert result == b"content"
         finally:
-            cwd_ctx.reset(token)
+            ctx.cwd.reset(token)
 
     @pytest.mark.asyncio
     async def test_edit_file_relative_path(self, tmp_path):
-        """write_file resolves relative paths against cwd_ctx."""
         subdir = tmp_path / "subdir"
         subdir.mkdir()
 
-        token = cwd_ctx.set(subdir)
+        token = ctx.cwd.set(subdir)
         try:
             result = await write_file("new.txt", content="created")
             assert "Success" in result
             assert (subdir / "new.txt").read_text() == "created"
         finally:
-            cwd_ctx.reset(token)
+            ctx.cwd.reset(token)
 
     @pytest.mark.asyncio
     async def test_bash_cwd_context(self, tmp_path):
-        """bash executes in cwd_ctx directory."""
         subdir = tmp_path / "workdir"
         subdir.mkdir()
 
-        token = cwd_ctx.set(subdir)
+        token = ctx.cwd.set(subdir)
         try:
             result = await bash("pwd", timeout=30)
             assert str(subdir) in result
         finally:
-            cwd_ctx.reset(token)
+            ctx.cwd.reset(token)
 
     @pytest.mark.asyncio
     async def test_cwd_isolation(self, tmp_path):
-        """cwd_ctx changes don't affect other contexts."""
         dir1 = tmp_path / "dir1"
         dir2 = tmp_path / "dir2"
         dir1.mkdir()
@@ -676,13 +664,13 @@ class TestCwdContext:
         (dir1 / "file.txt").write_text("dir1_content")
         (dir2 / "file.txt").write_text("dir2_content")
 
-        token1 = cwd_ctx.set(dir1)
+        token1 = ctx.cwd.set(dir1)
         result1 = await read_file(path="file.txt")
-        cwd_ctx.reset(token1)
+        ctx.cwd.reset(token1)
 
-        token2 = cwd_ctx.set(dir2)
+        token2 = ctx.cwd.set(dir2)
         result2 = await read_file(path="file.txt")
-        cwd_ctx.reset(token2)
+        ctx.cwd.reset(token2)
 
         assert result1 == b"dir1_content"
         assert result2 == b"dir2_content"

@@ -3,20 +3,17 @@ import contextlib
 import logging
 import os
 import signal
-from contextvars import ContextVar
 from pathlib import Path
 
+from . import ctx
 from .logging import display_diff
 from .utils import sniff
 
 logger = logging.getLogger(__name__)
 
 
-cwd_ctx = ContextVar[Path | None]("cwd_ctx", default=None)
-
-
 def resolve(path: str) -> Path:
-    sandbox = cwd_ctx.get()
+    sandbox = ctx.cwd.get()
     p = Path(path).expanduser() if sandbox is None else Path(path)
     if sandbox is None:
         return p if p.is_absolute() else Path.cwd() / p
@@ -128,7 +125,7 @@ async def bash(command: str, timeout: int) -> str:
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        cwd=cwd_ctx.get() or Path.cwd(),
+        cwd=ctx.cwd.get() or Path.cwd(),
         start_new_session=True,  # new process group so kill() takes out child processes too
     )
     try:

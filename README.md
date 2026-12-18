@@ -33,8 +33,11 @@ Over time I've removed more than I've added. What remains:
 - tools:
   - `bash`
   - `read_file` (text, images, PDF) · `write_file` · `edit_file`
-  - `fetch_url` (saves page text via Playwright/Chrome) · `web_search` (DuckDuckGo via Playwright/Chrome)
-  - models prefer `bash`; `write_file`/`edit_file` stay for the occasional colored diff.
+  - web/browser (Chrome via Playwright):
+    - `web_search` (DuckDuckGo) · `web_fetch` (saves page text to a path)
+    - `browser_goto` · `browser_click` · `browser_type` (shared browser; logins persist)
+    - `browser_snapshot` (saves an accessibility tree to a path) · `browser_screenshot` (returns a PNG)
+  - NOTE: models prefer `bash`; `write_file`/`edit_file` stay for the occasional colored diff.
 - input: `tty.py`, an async, tail-only raw-terminal handler (no cursor movement); every key is bound by the consumer.
 - keys: `enter` send · `ctrl+c` quit · `esc` clear buffer / interrupt · `tab` cycle model · `shift+tab` cycle mode
   - `backspace` / `option+backspace` unbound on purpose: I type faster, and the LLM reads typos fine.
@@ -43,6 +46,7 @@ Over time I've removed more than I've added. What remains:
   - start phrase: `NKD_START_PHRASE` (default `Be brief and exacting.`); steers reliably over long contexts.
 - system prompt: `~/.claude/CLAUDE.md` + `./CLAUDE.md`.
 - config: env vars from the shell or `~/.claude/nkd/.env` (shell values win): `NKD_PROVIDER` (`anthropic` or `openai`, default `anthropic`), the chosen provider's key (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`), `NKD_LOG_LEVEL` (default `20`), plus `NKD_MODES` / `NKD_START_PHRASE`.
+  - browser: `NKD_CHROME` (Chrome executable; default `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`) · `NKD_CDP_PORT` (debug port; default `9333`). Profile: `~/.claude/nkd/chrome`.
 
 What I've deprecated, and why:
 

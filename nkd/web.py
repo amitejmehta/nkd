@@ -1,10 +1,8 @@
 import asyncio
 import logging
-import os
 import subprocess
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
-from pathlib import Path
 from urllib.parse import quote_plus
 
 from playwright.async_api import (
@@ -17,6 +15,7 @@ from playwright.async_api import (
     Error as PlaywrightError,
 )
 
+from . import ctx
 from .tools import resolve
 
 logger = logging.getLogger(__name__)
@@ -29,8 +28,8 @@ async def browser_page():
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True, channel="chrome")
         try:
-            ctx = await browser.new_context(user_agent=USER_AGENT)
-            yield await ctx.new_page()
+            context = await browser.new_context(user_agent=USER_AGENT)
+            yield await context.new_page()
         finally:
             await browser.close()
 
@@ -82,7 +81,7 @@ def save_text(text: str, save_path: str) -> str:
     return f"Saved {len(text):,} chars to {file_path}. For long files (>25k), search for keywords."
 
 
-async def fetch_url(url: str, save_path: str) -> str:
+async def web_fetch(url: str, save_path: str) -> str:
     """Fetch a webpage and save its visible text.
 
     Args:
@@ -106,22 +105,16 @@ async def fetch_url(url: str, save_path: str) -> str:
     return save_text(text, save_path)
 
 
-PROFILE = Path.home() / ".claude" / "nkd" / "chrome"
 TIMEOUT_MS = 10000
 
 
-CHROME = os.environ.get(
-    "NKD_CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-)
-CDP_URL = f"http://localhost:{os.environ.get('NKD_CDP_PORT', '9333')}"
-
-
 def launch_chrome() -> None:
+    config = ctx.browser.get()
     subprocess.Popen(
         [
-            CHROME,
-            f"--remote-debugging-port={CDP_URL.rsplit(':', 1)[1]}",
-            f"--user-data-dir={PROFILE}",
+            config.executable,
+            f"--remote-debugging-port={config.port}",
+            f"--user-data-dir={config.profile}",
             "--no-first-run",
         ],
         stdout=subprocess.DEVNULL,
@@ -131,22 +124,23 @@ def launch_chrome() -> None:
 
 
 async def connect(pw: Playwright) -> Browser:
+    cdp_url = f"http://localhost:{ctx.browser.get().port}"
     try:
-        return await pw.chromium.connect_over_cdp(CDP_URL)
+        return await pw.chromium.connect_over_cdp(cdp_url)
     except PlaywrightError:
         launch_chrome()
     for _ in range(19):
         await asyncio.sleep(0.5)
         with suppress(PlaywrightError):
-            return await pw.chromium.connect_over_cdp(CDP_URL)
-    return await pw.chromium.connect_over_cdp(CDP_URL)
+            return await pw.chromium.connect_over_cdp(cdp_url)
+    return await pw.chromium.connect_over_cdp(cdp_url)
 
 
 @asynccontextmanager
 async def live_page() -> AsyncIterator[Page]:
     async with async_playwright() as pw:
-        ctx = (await connect(pw)).contexts[0]
-        yield ctx.pages[-1] if ctx.pages else await ctx.new_page()
+        context = (await connect(pw)).contexts[0]
+        yield context.pages[-1] if context.pages else await context.new_page()
 
 
 async def browser_goto(url: str) -> str:
@@ -207,7 +201,7 @@ async def browser_screenshot() -> bytes:
 
 WEB_FNS = (
     web_search,
-    fetch_url,
+    web_fetch,
     browser_goto,
     browser_snapshot,
     browser_click,

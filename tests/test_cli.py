@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from nkd import cli as cli_module
+from nkd import ctx
 from nkd.cli import PROVIDERS, AgentCLI
 from nkd.tools import bash, edit_file, read_file, write_file
 from nkd.tty import TUI
@@ -68,6 +69,15 @@ class TestInit:
         assert cli.kwargs["max_tokens"] == 20000
         assert cli.msgs == []
         assert cli.turn is None
+
+    def test_browser_settings(self, cli, tmp_path, monkeypatch):
+        pytest.importorskip("playwright")
+        assert ctx.browser.get().profile == tmp_path / ".claude" / "nkd" / "chrome"
+        monkeypatch.setenv("NKD_CHROME", "/custom/chrome")
+        monkeypatch.setenv("NKD_CDP_PORT", "9555")
+        AgentCLI()
+        assert ctx.browser.get().executable == "/custom/chrome"
+        assert ctx.browser.get().port == 9555
 
     def test_env_overrides(self, tui, monkeypatch):
         monkeypatch.setenv("NKD_MODES", "A,B")

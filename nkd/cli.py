@@ -6,6 +6,7 @@ from pathlib import Path
 from anthropic import AsyncAnthropic
 from openai import AsyncOpenAI
 
+from . import ctx
 from .anthropic import agent as anthropic_agent
 from .logging import DIM, RED, RESET, configure_logging
 from .openai import agent as openai_agent
@@ -52,6 +53,16 @@ class AgentCLI:
         try:
             from .web import WEB_FNS
 
+            ctx.browser.set(
+                ctx.BrowserConfig(
+                    profile=Path.home() / ".claude" / "nkd" / "chrome",
+                    executable=os.environ.get(
+                        "NKD_CHROME",
+                        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                    ),
+                    port=int(os.environ.get("NKD_CDP_PORT", "9333")),
+                )
+            )
             self.fns += WEB_FNS
         except ImportError:
             logger.warning("web tools unavailable; install via [web] extra")
