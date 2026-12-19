@@ -15,6 +15,7 @@ from nkd.web import (
     browser_page,
     browser_screenshot,
     browser_snapshot,
+    browser_tabs,
     browser_type,
     web_fetch,
     web_search,
@@ -267,3 +268,85 @@ async def test_browser_context_isolated_between_tasks(tmp_path):
             ctx.browser.reset(token)
 
     await asyncio.gather(*(connect_with(config) for config in configs))
+
+
+@pytest.fixture
+def tabs_connection():
+    session = MagicMock()
+    session.send = AsyncMock()
+    browser = MagicMock()
+    browser.new_browser_cdp_session = AsyncMock(return_value=session)
+    browser.close = AsyncMock()
+    pw = MagicMock()
+    manager = MagicMock()
+    manager.__aenter__ = AsyncMock(return_value=pw)
+    manager.__aexit__ = AsyncMock(return_value=None)
+    with (
+        patch("nkd.web.async_playwright", return_value=manager),
+        patch("nkd.web.connect", AsyncMock(return_value=browser)) as connect,
+    ):
+        yield pw, browser, session, connect, manager
+
+
+async def test_browser_tabs_lists_stable_ids_titles_and_urls(tabs_connection):
+    pw, browser, session, connect, manager = tabs_connection
+    session.send.return_value = {
+        "targetInfos": [
+            {
+                "targetId": "tab-a",
+                "type": "page",
+                "title": "First",
+                "url": "https://example.com/first",
+            },
+            {
+                "targetId": "worker-a",
+                "type": "service_worker",
+                "title": "Worker",
+                "url": "https://example.com/worker.js",
+            },
+            {
+                "targetId": "tab-b",
+                "type": "page",
+                "title": "Second",
+                "url": "https://example.com/second",
+            },
+        ]
+    }
+
+    assert await browser_tabs() == (
+        "ID: tab-a\nTitle: First\nURL: https://example.com/first\n\n"
+        "ID: tab-b\nTitle: Second\nURL: https://example.com/second"
+    )
+    connect.assert_awaited_once_with(pw)
+    session.send.assert_awaited_once_with("Target.getTargets")
+    browser.close.assert_not_awaited()
+    manager.__aexit__.assert_awaited_once()
+
+
+async def test_browser_tabs_reports_no_tabs(tabs_connection):
+    pw, browser, session, connect, manager = tabs_connection
+    session.send.return_value = {"targetInfos": []}
+    assert await browser_tabs() == "No open tabs"
+
+
+async def test_browser_tabs_keeps_distinct_ids_for_matching_urls(tabs_connection):
+    pw, browser, session, connect, manager = tabs_connection
+    session.send.return_value = {
+        "targetInfos": [
+            {"targetId": target_id, "type": "page", "title": "", "url": "about:blank"}
+            for target_id in ("tab-a", "tab-b")
+        ]
+    }
+    result = await browser_tabs()
+    assert "ID: tab-a" in result
+    assert "ID: tab-b" in result
+    assert result.count("URL: about:blank") == 2
+
+
+async def test_browser_tabs_disconnects_on_error(tabs_connection):
+    pw, browser, session, connect, manager = tabs_connection
+    session.send.side_effect = RuntimeError("closed")
+    with pytest.raises(RuntimeError, match="closed"):
+        await browser_tabs()
+    manager.__aexit__.assert_awaited_once()
+    browser.close.assert_not_awaited()

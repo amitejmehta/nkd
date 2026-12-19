@@ -143,9 +143,27 @@ async def live_page() -> AsyncIterator[Page]:
         yield context.pages[-1] if context.pages else await context.new_page()
 
 
+async def browser_tabs() -> str:
+    """List open browser tabs with stable Chrome IDs, titles, and URLs.
+    Call one at a time, never in parallel with other browser tools."""
+    async with async_playwright() as pw:
+        browser = await connect(pw)
+        session = await browser.new_browser_cdp_session()
+        targets = await session.send("Target.getTargets")
+    return (
+        "\n\n".join(
+            f"ID: {tab['targetId']}\nTitle: {tab['title']}\nURL: {tab['url']}"
+            for tab in targets["targetInfos"]
+            if tab["type"] == "page"
+        )
+        or "No open tabs"
+    )
+
+
 async def browser_goto(url: str) -> str:
     """Open a URL in the shared browser. Logins persist between sessions.
-    Returns the final URL and page title."""
+    Returns the final URL and page title.
+    Call one at a time, never in parallel with other browser tools."""
     logger.info(f"→ {url}")
     async with live_page() as page:
         await page.goto(url, wait_until="domcontentloaded", timeout=30000)
@@ -155,6 +173,7 @@ async def browser_goto(url: str) -> str:
 async def browser_snapshot(save_path: str) -> str:
     """Save the current page as an accessibility tree (roles and names, YAML).
     Use it to find selectors such as role=button[name="Save"] before clicking.
+    Call one at a time, never in parallel with other browser tools.
 
     Args:
         save_path: Path where the tree should be saved. Required to avoid loading
@@ -171,7 +190,8 @@ async def browser_snapshot(save_path: str) -> str:
 
 async def browser_click(selector: str) -> str:
     """Click an element using a Playwright selector, e.g. role=button[name="Save"],
-    text=Sign in, or a CSS selector. Returns the page URL after the click."""
+    text=Sign in, or a CSS selector. Returns the page URL after the click.
+    Call one at a time, never in parallel with other browser tools."""
     logger.info(f"click {selector}")
     async with live_page() as page:
         await page.click(selector, timeout=TIMEOUT_MS)
@@ -181,7 +201,8 @@ async def browser_click(selector: str) -> str:
 
 async def browser_type(selector: str, text: str, submit: bool) -> str:
     """Fill an input found by a Playwright selector with text, replacing its contents.
-    If submit is true, press Enter afterwards."""
+    If submit is true, press Enter afterwards.
+    Call one at a time, never in parallel with other browser tools."""
     logger.info(f"type {selector}")
     async with live_page() as page:
         await page.fill(selector, text, timeout=TIMEOUT_MS)
@@ -193,7 +214,8 @@ async def browser_type(selector: str, text: str, submit: bool) -> str:
 
 async def browser_screenshot() -> bytes:
     """Take a PNG screenshot of the current page viewport. Prefer browser_snapshot
-    unless layout or images matter."""
+    unless layout or images matter.
+    Call one at a time, never in parallel with other browser tools."""
     async with live_page() as page:
         logger.info(f"▣ {page.url}")
         return await page.screenshot(type="png")
@@ -202,6 +224,7 @@ async def browser_screenshot() -> bytes:
 WEB_FNS = (
     web_search,
     web_fetch,
+    browser_tabs,
     browser_goto,
     browser_snapshot,
     browser_click,
