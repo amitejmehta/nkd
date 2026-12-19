@@ -7,6 +7,7 @@ from urllib.parse import quote_plus
 
 from playwright.async_api import (
     Browser,
+    BrowserContext,
     Page,
     Playwright,
     async_playwright,
@@ -136,54 +137,108 @@ async def connect(pw: Playwright) -> Browser:
     return await pw.chromium.connect_over_cdp(cdp_url)
 
 
+async def target_id(context: BrowserContext, page: Page) -> str:
+    session = await context.new_cdp_session(page)
+    try:
+        return (await session.send("Target.getTargetInfo"))["targetInfo"]["targetId"]
+    finally:
+        await session.detach()
+
+
 @asynccontextmanager
-async def live_page() -> AsyncIterator[Page]:
+async def live_page(tab_id: str) -> AsyncIterator[Page]:
     async with async_playwright() as pw:
         context = (await connect(pw)).contexts[0]
-        yield context.pages[-1] if context.pages else await context.new_page()
+        if not tab_id:
+            yield await context.new_page()
+            return
+        for page in context.pages:
+            if await target_id(context, page) == tab_id:
+                yield page
+                return
+        raise ValueError(f"Unknown tab_id {tab_id}. Call browser_tabs for valid IDs.")
 
 
-async def browser_goto(url: str) -> str:
-    """Open a URL in the shared browser. Logins persist between sessions.
-    Returns the final URL and page title."""
-    logger.info(f"→ {url}")
-    async with live_page() as page:
-        await page.goto(url, wait_until="domcontentloaded", timeout=30000)
-        return f"{page.url} | {await page.title()}"
+async def browser_tabs() -> str:
+    """List open browser tabs with stable Chrome IDs, titles, and URLs.
+    Steps depend on each other. Call one per turn."""
+    async with async_playwright() as pw:
+        browser = await connect(pw)
+        session = await browser.new_browser_cdp_session()
+        try:
+            targets = await session.send("Target.getTargets")
+        finally:
+            await session.detach()
+    return (
+        "\n\n".join(
+            f"ID: {tab['targetId']}\nTitle: {tab['title']}\nURL: {tab['url']}"
+            for tab in targets["targetInfos"]
+            if tab["type"] == "page"
+        )
+        or "No open tabs"
+    )
 
 
-async def browser_snapshot(save_path: str) -> str:
-    """Save the current page as an accessibility tree (roles and names, YAML).
-    Use it to find selectors such as role=button[name="Save"] before clicking.
+async def browser_goto(tab_id: str, url: str) -> str:
+    """Open a URL in a tab of the shared browser. Logins persist between sessions.
+    Pass an empty tab_id to open a new tab.
+    Returns the tab ID, final URL and page title.
+    Steps depend on each other. Call one per turn.
 
     Args:
+        tab_id: ID from browser_tabs, or empty for a new tab.
+    """
+    logger.info(f"→ {url}")
+    async with live_page(tab_id) as page:
+        await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        tab = await target_id(page.context, page)
+        return f"{tab} | {page.url} | {await page.title()}"
+
+
+async def browser_snapshot(tab_id: str, save_path: str) -> str:
+    """Save the current page as an accessibility tree (roles and names, YAML).
+    Use it to find selectors such as role=button[name="Save"] before clicking.
+    Steps depend on each other. Call one per turn.
+
+    Args:
+        tab_id: ID from browser_tabs.
         save_path: Path where the tree should be saved. Required to avoid loading
             potentially huge trees directly into the LLM context window.
 
     Returns:
         Success message with character count and path.
     """
-    async with live_page() as page:
+    async with live_page(tab_id) as page:
         logger.info(f"◎ {page.url}")
         tree = await page.locator("body").aria_snapshot()
     return save_text(tree, save_path)
 
 
-async def browser_click(selector: str) -> str:
+async def browser_click(tab_id: str, selector: str) -> str:
     """Click an element using a Playwright selector, e.g. role=button[name="Save"],
-    text=Sign in, or a CSS selector. Returns the page URL after the click."""
+    text=Sign in, or a CSS selector. Returns the page URL after the click.
+    Steps depend on each other. Call one per turn.
+
+    Args:
+        tab_id: ID from browser_tabs.
+    """
     logger.info(f"click {selector}")
-    async with live_page() as page:
+    async with live_page(tab_id) as page:
         await page.click(selector, timeout=TIMEOUT_MS)
         await page.wait_for_load_state("domcontentloaded")
         return f"Clicked {selector}. Now at {page.url}"
 
 
-async def browser_type(selector: str, text: str, submit: bool) -> str:
+async def browser_type(tab_id: str, selector: str, text: str, submit: bool) -> str:
     """Fill an input found by a Playwright selector with text, replacing its contents.
-    If submit is true, press Enter afterwards."""
+    If submit is true, press Enter afterwards.
+    Steps depend on each other. Call one per turn.
+
+    Args:
+        tab_id: ID from browser_tabs.
+    """
     logger.info(f"type {selector}")
-    async with live_page() as page:
+    async with live_page(tab_id) as page:
         await page.fill(selector, text, timeout=TIMEOUT_MS)
         if submit:
             await page.press(selector, "Enter", timeout=TIMEOUT_MS)
@@ -191,10 +246,15 @@ async def browser_type(selector: str, text: str, submit: bool) -> str:
         return f"Typed into {selector}. Now at {page.url}"
 
 
-async def browser_screenshot() -> bytes:
+async def browser_screenshot(tab_id: str) -> bytes:
     """Take a PNG screenshot of the current page viewport. Prefer browser_snapshot
-    unless layout or images matter."""
-    async with live_page() as page:
+    unless layout or images matter.
+    Steps depend on each other. Call one per turn.
+
+    Args:
+        tab_id: ID from browser_tabs.
+    """
+    async with live_page(tab_id) as page:
         logger.info(f"▣ {page.url}")
         return await page.screenshot(type="png")
 
@@ -202,6 +262,7 @@ async def browser_screenshot() -> bytes:
 WEB_FNS = (
     web_search,
     web_fetch,
+    browser_tabs,
     browser_goto,
     browser_snapshot,
     browser_click,

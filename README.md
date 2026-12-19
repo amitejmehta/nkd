@@ -35,6 +35,7 @@ Over time I've removed more than I've added. What remains:
   - `read_file` (text, images, PDF) · `write_file` · `edit_file`
   - web/browser (Chrome via Playwright):
     - `web_search` (DuckDuckGo) · `web_fetch` (saves page text to a path)
+    - `browser_tabs` (lists tab IDs, titles, and URLs)
     - `browser_goto` · `browser_click` · `browser_type` (shared browser; logins persist)
     - `browser_snapshot` (saves an accessibility tree to a path) · `browser_screenshot` (returns a PNG)
   - NOTE: models prefer `bash`; `write_file`/`edit_file` stay for the occasional colored diff.

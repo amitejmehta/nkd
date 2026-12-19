@@ -15,6 +15,7 @@ from nkd.web import (
     browser_page,
     browser_screenshot,
     browser_snapshot,
+    browser_tabs,
     browser_type,
     web_fetch,
     web_search,
@@ -144,10 +145,13 @@ def live_page():
     page.locator.return_value.aria_snapshot = AsyncMock(return_value="- button Save")
 
     @asynccontextmanager
-    async def fake():
+    async def fake(tab_id):
         yield page
 
-    with patch("nkd.web.live_page", fake):
+    with (
+        patch("nkd.web.live_page", fake),
+        patch("nkd.web.target_id", AsyncMock(return_value="tab-a")),
+    ):
         yield page
 
 
@@ -159,9 +163,9 @@ def test_tools_have_valid_schemas(fn):
 
 @pytest.mark.asyncio
 async def test_goto_returns_url_and_title(live_page):
-    result = await browser_goto("https://example.com")
+    result = await browser_goto("tab-a", "https://example.com")
 
-    assert result == "https://example.com/next | Example"
+    assert result == "tab-a | https://example.com/next | Example"
     assert live_page.goto.await_args.args == ("https://example.com",)
 
 
@@ -170,7 +174,7 @@ async def test_snapshot_saves_full_tree(live_page, tmp_path):
     live_page.locator.return_value.aria_snapshot.return_value = "x" * 25000
     out = tmp_path / "snap.yaml"
 
-    result = await browser_snapshot(str(out))
+    result = await browser_snapshot("tab-a", str(out))
 
     assert out.read_text() == "x" * 25000
     assert "Saved 25,000 chars" in result
@@ -179,7 +183,7 @@ async def test_snapshot_saves_full_tree(live_page, tmp_path):
 
 @pytest.mark.asyncio
 async def test_click_uses_selector(live_page):
-    result = await browser_click('role=button[name="Save"]')
+    result = await browser_click("tab-a", 'role=button[name="Save"]')
 
     assert live_page.click.await_args.args == ('role=button[name="Save"]',)
     assert "Clicked" in result
@@ -188,7 +192,7 @@ async def test_click_uses_selector(live_page):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("submit", [True, False])
 async def test_type_fills_and_optionally_submits(live_page, submit):
-    await browser_type("#q", "hello", submit)
+    await browser_type("tab-a", "#q", "hello", submit)
 
     assert live_page.fill.await_args.args == ("#q", "hello")
     assert live_page.press.await_count == int(submit)
@@ -196,7 +200,7 @@ async def test_type_fills_and_optionally_submits(live_page, submit):
 
 @pytest.mark.asyncio
 async def test_screenshot_returns_png_bytes(live_page):
-    assert (await browser_screenshot()).startswith(b"\x89PNG")
+    assert (await browser_screenshot("tab-a")).startswith(b"\x89PNG")
 
 
 @pytest.mark.asyncio
@@ -267,3 +271,135 @@ async def test_browser_context_isolated_between_tasks(tmp_path):
             ctx.browser.reset(token)
 
     await asyncio.gather(*(connect_with(config) for config in configs))
+
+
+@pytest.fixture
+def tabs_connection():
+    session = MagicMock()
+    session.send = AsyncMock()
+    session.detach = AsyncMock()
+    browser = MagicMock()
+    browser.new_browser_cdp_session = AsyncMock(return_value=session)
+    browser.close = AsyncMock()
+    pw = MagicMock()
+    manager = MagicMock()
+    manager.__aenter__ = AsyncMock(return_value=pw)
+    manager.__aexit__ = AsyncMock(return_value=None)
+    with (
+        patch("nkd.web.async_playwright", return_value=manager),
+        patch("nkd.web.connect", AsyncMock(return_value=browser)) as connect,
+    ):
+        yield pw, browser, session, connect, manager
+
+
+async def test_browser_tabs_lists_stable_ids_titles_and_urls(tabs_connection):
+    pw, browser, session, connect, manager = tabs_connection
+    session.send.return_value = {
+        "targetInfos": [
+            {
+                "targetId": "tab-a",
+                "type": "page",
+                "title": "First",
+                "url": "https://example.com/first",
+            },
+            {
+                "targetId": "worker-a",
+                "type": "service_worker",
+                "title": "Worker",
+                "url": "https://example.com/worker.js",
+            },
+            {
+                "targetId": "tab-b",
+                "type": "page",
+                "title": "Second",
+                "url": "https://example.com/second",
+            },
+        ]
+    }
+
+    assert await browser_tabs() == (
+        "ID: tab-a\nTitle: First\nURL: https://example.com/first\n\n"
+        "ID: tab-b\nTitle: Second\nURL: https://example.com/second"
+    )
+    connect.assert_awaited_once_with(pw)
+    session.send.assert_awaited_once_with("Target.getTargets")
+    browser.close.assert_not_awaited()
+    manager.__aexit__.assert_awaited_once()
+
+
+async def test_browser_tabs_reports_no_tabs(tabs_connection):
+    pw, browser, session, connect, manager = tabs_connection
+    session.send.return_value = {"targetInfos": []}
+    assert await browser_tabs() == "No open tabs"
+
+
+async def test_browser_tabs_keeps_distinct_ids_for_matching_urls(tabs_connection):
+    pw, browser, session, connect, manager = tabs_connection
+    session.send.return_value = {
+        "targetInfos": [
+            {"targetId": target_id, "type": "page", "title": "", "url": "about:blank"}
+            for target_id in ("tab-a", "tab-b")
+        ]
+    }
+    result = await browser_tabs()
+    assert "ID: tab-a" in result
+    assert "ID: tab-b" in result
+    assert result.count("URL: about:blank") == 2
+
+
+async def test_browser_tabs_disconnects_on_error(tabs_connection):
+    pw, browser, session, connect, manager = tabs_connection
+    session.send.side_effect = RuntimeError("closed")
+    with pytest.raises(RuntimeError, match="closed"):
+        await browser_tabs()
+    manager.__aexit__.assert_awaited_once()
+    browser.close.assert_not_awaited()
+
+
+@pytest.fixture
+def live_context(tabs_connection):
+    pw, browser, *_ = tabs_connection
+    pages = [MagicMock(), MagicMock()]
+    context = MagicMock()
+    context.pages = pages
+    context.new_page = AsyncMock(return_value="new-page")
+    browser.contexts = [context]
+    ids = {id(pages[0]): "tab-a", id(pages[1]): "tab-b"}
+    with patch(
+        "nkd.web.target_id", AsyncMock(side_effect=lambda _, page: ids[id(page)])
+    ):
+        yield pages
+
+
+@pytest.mark.asyncio
+async def test_live_page_selects_tab_by_id(live_context):
+    async with web.live_page("tab-b") as page:
+        assert page is live_context[1]
+
+
+@pytest.mark.asyncio
+async def test_live_page_opens_new_tab_when_id_empty(live_context):
+    async with web.live_page("") as page:
+        assert page == "new-page"
+
+
+@pytest.mark.asyncio
+async def test_live_page_rejects_unknown_tab(live_context):
+    with pytest.raises(ValueError, match="browser_tabs"):
+        async with web.live_page("nope"):
+            pass
+
+
+async def test_browser_tabs_detaches_session(tabs_connection):
+    pw, browser, session, connect, manager = tabs_connection
+    session.send.return_value = {"targetInfos": []}
+    await browser_tabs()
+    session.detach.assert_awaited_once()
+
+
+async def test_browser_tabs_detaches_session_on_error(tabs_connection):
+    pw, browser, session, connect, manager = tabs_connection
+    session.send.side_effect = RuntimeError("closed")
+    with pytest.raises(RuntimeError):
+        await browser_tabs()
+    session.detach.assert_awaited_once()
