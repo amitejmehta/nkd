@@ -12,14 +12,14 @@ from nkd.tty import TUI
 
 ESC = "\x1b"
 
-FNS = (read_file, write_file, edit_file, bash)
+FNS = [read_file, bash]
 MODELS = PROVIDERS["anthropic"]["models"]
 
 
 @contextmanager
 def fake_llm(provider="anthropic", **kwargs):
     mock = AsyncMock(**kwargs)
-    with patch.dict(cli_module.PROVIDERS[provider], {"agent": mock}):
+    with patch.object(cli_module.PROVIDERS[provider]["module"], "agent", mock):
         yield mock
 
 
@@ -71,7 +71,6 @@ class TestInit:
         assert cli.turn is None
 
     def test_browser_settings(self, cli, tmp_path, monkeypatch):
-        pytest.importorskip("playwright")
         assert ctx.browser.get().profile == tmp_path / ".claude" / "nkd" / "chrome"
         monkeypatch.setenv("NKD_CHROME", "/custom/chrome")
         monkeypatch.setenv("NKD_CDP_PORT", "9555")
@@ -324,22 +323,41 @@ class TestMain:
 
 
 class TestFns:
-    def test_includes_web_tools_when_available(self):
-        from nkd.web import WEB_FNS
+    def test_groups_hidden_behind_enable_tools(self):
+        cli = AgentCLI()
+        assert cli.fns == FNS + [cli.enable_tools]
 
-        assert AgentCLI().fns == FNS + WEB_FNS
+    async def test_enable_tools_search(self):
+        from nkd.web import SEARCH_FNS
 
-    def test_falls_back_without_web_extra(self, monkeypatch, caplog):
-        import builtins
+        cli = AgentCLI()
+        result = await cli.enable_tools("search")
+        assert cli.fns == FNS + [cli.enable_tools] + list(SEARCH_FNS)
+        assert "web_search" in result
+        assert "browser_goto" not in result
 
-        real_import = builtins.__import__
+    async def test_enable_tools_browser_and_edit_once(self):
+        from nkd.web import BROWSER_FNS
 
-        def blocked(name, *args, **kwargs):
-            if name.endswith("web"):
-                raise ImportError(name)
-            return real_import(name, *args, **kwargs)
+        cli = AgentCLI()
+        await cli.enable_tools("browser")
+        await cli.enable_tools("browser")
+        result = await cli.enable_tools("edit")
+        assert cli.fns == (
+            FNS + [cli.enable_tools] + list(BROWSER_FNS) + [write_file, edit_file]
+        )
+        assert "edit_file" in result
 
-        monkeypatch.setattr(builtins, "__import__", blocked)
-        with caplog.at_level("WARNING"):
-            assert AgentCLI().fns == FNS
-        assert "web tools unavailable" in caplog.text
+    async def test_enable_tools_keeps_tool_schemas_in_sync(self):
+        cli = AgentCLI()
+        await cli.enable_tools("edit")
+        await cli.enable_tools("edit")
+        names = [t["name"] for t in cli.kwargs["tools"]]
+        assert names == [fn.__name__ for fn in cli.fns]
+
+    async def test_enable_tools_errors_without_web_extra(self):
+        cli = AgentCLI()
+        with patch.dict("sys.modules", {"nkd.web": None}):
+            with pytest.raises(ImportError):
+                await cli.enable_tools("browser")
+        assert cli.fns == FNS + [cli.enable_tools]

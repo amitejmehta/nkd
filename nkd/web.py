@@ -110,12 +110,12 @@ TIMEOUT_MS = 10000
 
 
 def launch_chrome() -> None:
-    config = ctx.browser.get()
+    profile, executable, port = ctx.browser.get()
     subprocess.Popen(
         [
-            config.executable,
-            f"--remote-debugging-port={config.port}",
-            f"--user-data-dir={config.profile}",
+            executable,
+            f"--remote-debugging-port={port}",
+            f"--user-data-dir={profile}",
             "--no-first-run",
         ],
         stdout=subprocess.DEVNULL,
@@ -259,9 +259,8 @@ async def browser_screenshot(tab_id: str) -> bytes:
         return await page.screenshot(type="png")
 
 
-WEB_FNS = (
-    web_search,
-    web_fetch,
+SEARCH_FNS = (web_search, web_fetch)
+BROWSER_FNS = (
     browser_tabs,
     browser_goto,
     browser_snapshot,
