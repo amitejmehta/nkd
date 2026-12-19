@@ -1,7 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
 from contextvars import Context
-from dataclasses import FrozenInstanceError
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -9,7 +8,8 @@ import pytest
 from nkd import ctx, web
 from nkd.utils import param_schemas
 from nkd.web import (
-    WEB_FNS,
+    BROWSER_FNS,
+    SEARCH_FNS,
     browser_click,
     browser_goto,
     browser_page,
@@ -152,7 +152,7 @@ def live_page():
         yield page
 
 
-@pytest.mark.parametrize("fn", WEB_FNS)
+@pytest.mark.parametrize("fn", SEARCH_FNS + BROWSER_FNS)
 def test_tools_have_valid_schemas(fn):
     assert fn.__doc__
     param_schemas(fn)
@@ -230,17 +230,13 @@ async def test_connect_skips_launch_when_reachable(browser_config):
 def test_launch_uses_context_settings(browser_config):
     with patch("nkd.web.subprocess.Popen") as launch:
         web.launch_chrome()
+    profile, executable, _ = browser_config
     assert launch.call_args.args[0] == [
-        browser_config.executable,
+        executable,
         "--remote-debugging-port=9444",
-        f"--user-data-dir={browser_config.profile}",
+        f"--user-data-dir={profile}",
         "--no-first-run",
     ]
-
-
-def test_browser_config_is_frozen(browser_config):
-    with pytest.raises(FrozenInstanceError):
-        browser_config.port = 9555
 
 
 def test_browser_context_has_no_default():

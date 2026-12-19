@@ -1,10 +1,9 @@
 from contextvars import ContextVar
-from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 
-@dataclass(frozen=True)
-class BrowserConfig:
+class BrowserConfig(NamedTuple):
     profile: Path
     executable: str
     port: int

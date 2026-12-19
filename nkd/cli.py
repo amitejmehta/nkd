@@ -2,14 +2,13 @@ import asyncio
 import logging
 import os
 from pathlib import Path
+from typing import Literal
 
 from anthropic import AsyncAnthropic
 from openai import AsyncOpenAI
 
-from . import ctx
-from .anthropic import agent as anthropic_agent
+from . import anthropic, ctx, openai
 from .logging import DIM, RED, RESET, configure_logging
-from .openai import agent as openai_agent
 from .tools import bash, edit_file, read_file, write_file
 from .tty import TUI
 from .utils import load_env
@@ -18,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 PROVIDERS = {
     "anthropic": {
-        "agent": anthropic_agent,
+        "module": anthropic,
         "client": lambda: AsyncAnthropic(max_retries=4),
         "models": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
         "history": "messages",
@@ -29,7 +28,7 @@ PROVIDERS = {
         },
     },
     "openai": {
-        "agent": openai_agent,
+        "module": openai,
         "client": lambda: AsyncOpenAI(max_retries=4),
         "models": ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"],
         "history": "input",
@@ -49,23 +48,18 @@ def cycle(xs: list[str], x: str) -> str:
 class AgentCLI:
     def __init__(self) -> None:
         self.tui = TUI(self.label)
-        self.fns = (read_file, write_file, edit_file, bash)
-        try:
-            from .web import WEB_FNS
-
-            ctx.browser.set(
-                ctx.BrowserConfig(
-                    profile=Path.home() / ".claude" / "nkd" / "chrome",
-                    executable=os.environ.get(
-                        "NKD_CHROME",
-                        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-                    ),
-                    port=int(os.environ.get("NKD_CDP_PORT", "9333")),
-                )
+        self.fns = [read_file, bash]
+        ctx.browser.set(
+            ctx.BrowserConfig(
+                Path.home() / ".claude" / "nkd" / "chrome",
+                os.environ.get(
+                    "NKD_CHROME",
+                    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                ),
+                int(os.environ.get("NKD_CDP_PORT", "9333")),
             )
-            self.fns += WEB_FNS
-        except ImportError:
-            logger.warning("web tools unavailable; install via [web] extra")
+        )
+        self.fns.append(self.enable_tools)
         self.p = PROVIDERS[os.environ.get("NKD_PROVIDER", "anthropic")]
         self.client = self.p["client"]()
         self.msgs, self.q, self.turn = [], asyncio.Queue(), None
@@ -75,12 +69,31 @@ class AgentCLI:
         self.kwargs = {
             "model": self.p["models"][0],
             self.p["history"]: self.msgs,
+            "tools": [self.p["module"].tool_schema(fn) for fn in self.fns],
             **self.p["kwargs"],
         }
         paths = (Path.home() / ".claude" / "CLAUDE.md", Path("CLAUDE.md"))
         parts = [p.read_text(encoding="utf-8").strip() for p in paths if p.exists()]
         if system := "\n\n".join(parts).strip():
             self.kwargs[self.p["system"]] = system
+
+    async def enable_tools(self, group: Literal["search", "browser", "edit"]) -> str:
+        """Enable a tool group. Breaks the prompt cache once, so call only if needed.
+        search: web_search, web_fetch.
+        browser: browser_* tools, only for driving a real browser (logins, clicks, forms).
+        edit: write_file, edit_file, only if the user asks for a colored diff."""
+        logger.info(f"+ {group}")
+        if group == "edit":
+            new = [write_file, edit_file]
+        else:
+            from .web import BROWSER_FNS, SEARCH_FNS
+
+            new = list(SEARCH_FNS if group == "search" else BROWSER_FNS)
+        for fn in new:
+            if fn not in self.fns:
+                self.fns.append(fn)
+                self.kwargs["tools"].append(self.p["module"].tool_schema(fn))
+        return "Enabled: " + ", ".join(fn.__name__ for fn in new)
 
     def label(self) -> str:
         model = [x for x in self.kwargs["model"].split("-") if x.isalpha()][-1]
@@ -114,7 +127,7 @@ class AgentCLI:
                 prefix = f"CWD: {Path.cwd()} Mode: {self.mode}. {self.start_phrase} "
                 self.msgs.append({"role": "user", "content": prefix + text})
                 self.turn = asyncio.create_task(
-                    self.p["agent"](self.client, fns=self.fns, **self.kwargs)
+                    self.p["module"].agent(self.client, fns=self.fns, **self.kwargs)
                 )
                 self.tui.draw()
                 try:
