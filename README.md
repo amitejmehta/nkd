@@ -58,6 +58,8 @@ You can read the real thing, the whole loop is only 30 lines: [`nkd/anthropic.py
 curl -fsSL https://raw.githubusercontent.com/amitejmehta/nkd/main/install.sh | bash
 ```
 
+> Works on Mac and Linux. On Windows, run `wsl --install` once, then run the command above inside the WSL terminal (Windows 11 needed for the browser window).
+
 ### Tools
 
 Groups are off by default to keep every request small. The model calls `enable_tools(group)` to add one (breaks the prompt cache once).
