@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nkd"
-version = "1.0.0"
+version = "1.1.0"
 description = "An LLM, a loop, and a few tools: a zero-abstraction Python agent framework, plus a terminal coding assistant built on it."
 readme = "README.md"
 license = "MIT"
