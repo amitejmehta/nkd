@@ -169,13 +169,15 @@ async def browser_tabs() -> str:
             targets = await session.send("Target.getTargets")
         finally:
             await session.detach()
-    return (
-        "\n\n".join(
-            f"ID: {tab['targetId']}\nTitle: {tab['title']}\nURL: {tab['url']}"
-            for tab in targets["targetInfos"]
-            if tab["type"] == "page"
-        )
-        or "No open tabs"
+    tabs = [tab for tab in targets["targetInfos"] if tab["type"] == "page"]
+    if not tabs:
+        return "No open tabs"
+    logger.info(
+        "☰ tabs\n" + "\n".join(f"  {tab['title']}\n  {tab['url']}" for tab in tabs)
+    )
+    return "\n\n".join(
+        f"ID: {tab['targetId']}\nTitle: {tab['title']}\nURL: {tab['url']}"
+        for tab in tabs
     )
 
 
